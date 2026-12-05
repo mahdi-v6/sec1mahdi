@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap" id="app"><p style="margin-top:48px">Loading…</p></main>
+<script src="common.js"></script>
+<script>
+const get = path => path.split(".").reduce((o,k) => o?.[k], D);
+function set(path, v){ const ks = path.split("."), last = ks.pop(); ks.reduce((o,k)=>o[k], D)[last] = v; }
+const fld = (path, label, ta) => `<label>${label}${ta ? `<textarea data-k="${path}" rows="${ta}">${esc(get(path))}</textarea>` : `<input data-k="${path}" value="${esc(get(path))}">`}</label>`;
+function adminHtml(){
+  return `<div class="adm"><div class="admtop"><span>Admin panel</span><a href="index.html">View the public site</a></div><h1 style="margin-top:40px;font-size:44px">Settings and write-ups</h1>
+<p class="role">Edit anything below, then press Save and publish. Visitors see the changes after that.</p>
+<h2>Connection to GitHub</h2><p class="note">This is how the admin saves your changes into the repository. It is stored only in this browser. Use a token that can edit this one repository only.</p>
+<label>GitHub username<input id="cfg-owner" value="${esc(cfg().owner)}"></label>
+<label>Repository name<input id="cfg-repo" value="${esc(cfg().repo)}"></label>
+<label>Branch<input id="cfg-branch" value="${esc(cfg().branch||"main")}"></label>
+<label>Access token<input id="cfg-token" type="password" autocomplete="off" value="${esc(cfg().token)}"></label>
+<h2>Profile</h2>
+${fld("name","Your name")}${fld("handle","Handle (shown top left)")}${fld("role","Title under your name")}${fld("location","Location")}
+${fld("platforms","Platforms")}${fld("focus","Focus")}${fld("status","Status")}${fld("bio","About me (blank line between paragraphs)",6)}
+<label>Photo<input type="file" id="photo" accept="image/*"></label><p class="note">The photo is cropped to a square and shrunk automatically. ${D.photo ? `<button class="btn del" id="rmphoto" type="button">Remove photo</button>` : ""}</p>
+${fld("skills","Skills (separated by commas)")}
+<h2>Certificates</h2>${D.certs.map((c,i)=>`<div class="row">${fld("certs."+i+".title","Title")}${fld("certs."+i+".issuer","Issuer")}${fld("certs."+i+".year","Year")}<button class="btn del" data-rm="certs.${i}" type="button">Delete</button></div>`).join("")}
+<p><button class="btn" id="addcert" type="button">Add certificate</button></p>
+<h2>Links</h2><p class="note">Paste the full address starting with https://. Empty links are hidden.</p>
+${D.links.map((l,i)=>`<div class="row l">${fld("links."+i+".label","Name")}${fld("links."+i+".url","Address")}<button class="btn del" data-rm="links.${i}" type="button">Delete</button></div>`).join("")}
+<p><button class="btn" id="addlink" type="button">Add link</button></p>
+<h2>Write-ups</h2><p><button class="btn main" id="addpost" type="button">New write-up</button></p>
+${D.posts.map((p,i)=>`<details><summary>${esc(p.title||"Untitled")}</summary>
+${fld("posts."+i+".title","Title")}${fld("posts."+i+".date","Date (YYYY-MM-DD)")}
+<label>Severity<select data-k="posts.${i}.severity">${["Critical","High","Medium","Low"].map(s=>`<option${p.severity===s?" selected":""}>${s}</option>`).join("")}</select></label>
+${fld("posts."+i+".tags","Tags (separated by commas)")}${fld("posts."+i+".summary","Short summary",2)}${fld("posts."+i+".body","Write-up",14)}
+<p class="note">Start a line with ## for a heading. Put code between lines of three backticks (\`\`\`). Leave a blank line between paragraphs.</p>
+<p><button class="btn del" data-rm="posts.${i}" type="button">Delete this write-up</button></p></details>`).join("")}
+<div class="bar"><button class="btn main" id="pub" type="button">Save and publish</button><span class="note" id="msg"></span></div></div>`;
+}
+function bindAdmin(){
+  app.querySelectorAll("[data-k]").forEach(el => el.addEventListener("input", () => { set(el.dataset.k, el.value); $("#msg").textContent = "Unsaved changes"; }));
+  app.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { const ks = b.dataset.rm.split("."); get(ks[0]).splice(+ks[1],1); showAdmin(true); });
+  $("#addcert").onclick = () => { D.certs.push({title:"",issuer:"",year:""}); showAdmin(true); };
+  $("#addlink").onclick = () => { D.links.push({label:"",url:""}); showAdmin(true); };
+  $("#addpost").onclick = () => { D.posts.unshift({slug:"",title:"",date:new Date().toISOString().slice(0,10),severity:"Medium",tags:"",summary:"",body:""}); showAdmin(true); };
+  const rp = $("#rmphoto"); if (rp) rp.onclick = () => { D.photo = ""; showAdmin(true); };
+  $("#photo").onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image(); img.onload = () => {
+      const s = Math.min(img.width, img.height), c = document.createElement("canvas"); c.width = c.height = 400;
+      c.getContext("2d").drawImage(img, (img.width-s)/2, (img.height-s)/2, s, s, 0, 0, 400, 400);
+      D.photo = c.toDataURL("image/jpeg", .85); showAdmin(true);
+    }; img.src = URL.createObjectURL(f);
+  };
+  $("#pub").onclick = publish;
+}
+async function showAdmin(keepScroll){
+  const y = scrollY, open = [...app.querySelectorAll("details")].map(d => d.open);
+  app.innerHTML = adminHtml(); bindAdmin();
+  app.querySelectorAll("details").forEach((d,i) => d.open = !!open[i] || (!keepScroll && false));
+  if (keepScroll) { $("#msg").textContent = "Unsaved changes"; scrollTo(0,y); }
+}
+
+const CK = "portfolio_admin_cfg";
+function cfg(){ try { return JSON.parse(localStorage.getItem(CK)) || {}; } catch(e){ return {}; } }
+function saveCfg(){
+  const c = {owner:$("#cfg-owner").value.trim(), repo:$("#cfg-repo").value.trim(), branch:$("#cfg-branch").value.trim() || "main", token:$("#cfg-token").value.trim()};
+  try { localStorage.setItem(CK, JSON.stringify(c)); } catch(e){}
+}
+const _bind = bindAdmin;
+bindAdmin = function(){ _bind(); ["owner","repo","branch","token"].forEach(k => $("#cfg-"+k).addEventListener("input", saveCfg)); };
+const b64 = s => { let b = ""; new TextEncoder().encode(s).forEach(x => b += String.fromCharCode(x)); return btoa(b); };
+const apiUrl = c => `https://api.github.com/repos/${c.owner}/${c.repo}/contents/data.json`;
+const hdr = c => ({Authorization: "Bearer " + c.token, Accept: "application/vnd.github+json"});
+async function loadData(){
+  const c = cfg();
+  try {
+    if (c.owner && c.repo && c.token) {
+      const r = await fetch(apiUrl(c) + "?ref=" + encodeURIComponent(c.branch || "main"), {headers: hdr(c), cache: "no-store"});
+      if (r.ok) { const j = await r.json(); D = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")), ch => ch.charCodeAt(0)))); return; }
+    }
+  } catch(e){}
+  D = await (await fetch("data.json?t=" + Date.now())).json();
+}
+async function publish(){
+  const msg = $("#msg"), btn = $("#pub"), c = cfg();
+  if (!c.owner || !c.repo || !c.token) { msg.textContent = "Fill in the GitHub connection fields at the top first."; return; }
+  btn.disabled = true; msg.textContent = "Publishing…";
+  try {
+    D.posts.forEach(ensure); D.links.forEach(l => l.url = (l.url || "").trim());
+    const br = c.branch || "main";
+    let sha; const r = await fetch(apiUrl(c) + "?ref=" + encodeURIComponent(br), {headers: hdr(c), cache: "no-store"});
+    if (r.ok) sha = (await r.json()).sha; else if (r.status !== 404) throw new Error("GitHub answered " + r.status + ". Check the username, repository name and token.");
+    const body = {message: "Update site content", content: b64(JSON.stringify(D, null, 1)), branch: br}; if (sha) body.sha = sha;
+    const w = await fetch(apiUrl(c), {method: "PUT", headers: {...hdr(c), "Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!w.ok) throw new Error("GitHub answered " + w.status + " while saving. The token needs read and write access to the repository contents.");
+    msg.textContent = "Saved. The public site updates in about a minute.";
+  } catch(e){ msg.textContent = "Could not publish: " + (e.message || "unknown error"); }
+  btn.disabled = false;
+}
+loadData().then(() => showAdmin()).catch(() => { app.innerHTML = '<p style="margin-top:48px">Could not load data.json.</p>'; });
+</script>
+</body>
+</html>
