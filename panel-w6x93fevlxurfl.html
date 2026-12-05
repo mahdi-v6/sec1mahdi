@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap adm" id="app"><p style="margin-top:48px">Loading…</p></main>
+<script src="common.js"></script>
+<script>
+const app = $("#app"), CK = "portfolio_admin_cfg";
+let open = new Set();
+
+/* ---- GitHub connection (detected from the page address; only the token is needed) ---- */
+function guess(){
+  const h = location.hostname, owner = h.endsWith(".github.io") ? h.split(".")[0] : "";
+  const seg = location.pathname.split("/")[1] || "";
+  const repo = seg && !/\.html?$/.test(seg) ? seg : (owner ? owner + ".github.io" : "");
+  return {owner, repo, branch: "main", token: ""};
+}
+function cfg(){
+  let s = {}; try { s = JSON.parse(localStorage.getItem(CK)) || {}; } catch(e){}
+  const g = guess(), o = {}; for (const k of ["owner","repo","branch","token"]) o[k] = s[k] || g[k]; return o;
+}
+function saveCfg(){
+  const g = k => ($("#cfg-" + k)?.value || "").trim();
+  try { localStorage.setItem(CK, JSON.stringify({owner:g("owner"), repo:g("repo"), branch:g("branch"), token:g("token")})); } catch(e){}
+}
+const api = (c, p) => `https://api.github.com/repos/${c.owner}/${c.repo}/contents/${p}`;
+const hdr = c => ({Authorization: "Bearer " + c.token, Accept: "application/vnd.github+json"});
+const b64 = s => { let b = ""; new TextEncoder().encode(s).forEach(x => b += String.fromCharCode(x)); return btoa(b); };
+function ghErr(st, what){
+  if (st === 401) return `GitHub rejected the token while ${what}. Check that it is correct and has not expired.`;
+  if (st === 403 || st === 404) return `GitHub refused while ${what} (${st}). Check the repository name and that the token has Contents: Read and write on it.`;
+  return `GitHub answered ${st} while ${what}. Try again in a moment.`;
+}
+async function loadData(){
+  const c = cfg();
+  try {
+    if (c.token && c.owner && c.repo) {
+      const r = await fetch(api(c, "data.json") + "?ref=" + encodeURIComponent(c.branch), {headers: hdr(c), cache: "no-store"});
+      if (r.ok) { const j = await r.json(); return normalize(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")), ch => ch.charCodeAt(0))))); }
+    }
+  } catch(e){}
+  try { const r = await fetch("data.json?t=" + Date.now()); if (r.ok) return normalize(await r.json()); } catch(e){}
+  return normalize({});
+}
+
+/* ---- helpers ---- */
+const get = p => p.split(".").reduce((o,k) => o?.[k], D);
+const set = (p, v) => { const ks = p.split("."), l = ks.pop(); ks.reduce((o,k) => o[k], D)[l] = v; };
+const fld = (p, label, rows) => `<label>${label}${rows ? `<textarea data-k="${p}" rows="${rows}">${esc(get(p))}</textarea>` : `<input data-k="${p}" value="${esc(get(p))}">`}</label>`;
+function say(t, ok){ const m = $("#msg"); if (!m) return; m.textContent = t; m.className = "note " + (ok ? "msgok" : "msgerr"); }
+const dirty = () => { const m = $("#msg"); if (m) { m.textContent = "Unsaved changes"; m.className = "note"; } };
+const shrink = (f, max, sq) => new Promise((res, rej) => {
+  const img = new Image(); img.onload = () => {
+    let sx = 0, sy = 0, sw = img.width, sh = img.height;
+    if (sq) { const s = Math.min(sw, sh); sx = (sw - s) / 2; sy = (sh - s) / 2; sw = sh = s; }
+    const k = Math.min(1, max / Math.max(sw, sh)), c = document.createElement("canvas");
+    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0,0,c.width,c.height); x.drawImage(img,sx,sy,sw,sh,0,0,c.width,c.height);
+    res(c.toDataURL("image/jpeg", .82));
+  }; img.onerror = () => rej(new Error("Could not read that image.")); img.src = URL.createObjectURL(f);
+});
+const PEND = {}, MAXVID = 25 * 1024 * 1024;
+const vthumb = (src, i, j) => `<div class="thumb"><video src="${esc(U(src))}" controls preload="metadata"></video><button class="btn del" type="button" data-act="rmvid" data-a="${i}" data-b="${j}">Remove</button></div>`;
+const readB64 = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = () => rej(new Error("Could not read the video file.")); r.readAsDataURL(f); });
+const thumb = (src, act, a, b) => `<div class="thumb"><img src="${esc(U(src))}" alt=""><button class="btn del" type="button" data-act="${act}" data-a="${a}" data-b="${b ?? ""}">Remove</button></div>`;
+
+/* ---- screens ---- */
+function postHtml(p, i){
+  return `<details data-i="${i}"${open.has(i) ? " open" : ""}><summary>${esc(p.title || "Untitled write-up")}</summary>
+${fld(`posts.${i}.title`,"Writeup title")}${fld(`posts.${i}.type`,"Vulnerability type (for example IDOR, XSS, SSRF)")}
+<label>Severity<select data-k="posts.${i}.severity">${SEVS.map(s => `<option${p.severity === s ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+${fld(`posts.${i}.cvss`,"CVSS score (optional)")}${fld(`posts.${i}.target`,"Target / affected asset (optional)")}${fld(`posts.${i}.date`,"Published date (YYYY-MM-DD)")}
+${fld(`posts.${i}.summary`,"Summary",3)}${fld(`posts.${i}.steps`,"Steps to reproduce",8)}${fld(`posts.${i}.poc`,"Proof of concept (PoC)",8)}
+${fld(`posts.${i}.impact`,"Impact",4)}${fld(`posts.${i}.remediation`,"Remediation (optional)",4)}${fld(`posts.${i}.references`,"References (optional, one per line)",3)}
+<label>Screenshots<input type="file" accept="image/*" multiple data-file="shots:${i}"></label>
+<div class="thumbs">${p.shots.map((s, j) => thumb(s, "rmshot", i, j)).join("")}</div>
+<label>Videos (MP4 or WebM, up to 25 MB each)<input type="file" accept="video/mp4,video/webm,video/quicktime" multiple data-file="vids:${i}"></label>
+<div class="thumbs">${p.videos.map((v, j) => vthumb(v, i, j)).join("")}</div>
+${fld(`posts.${i}.videoLinks`,"Video links (optional, one per line: YouTube or a direct .mp4 address)",2)}
+<p class="note">Start a line with ## for a heading. Put code between lines of three backticks. Leave a blank line between paragraphs. Never publish a bug that is not fixed yet.</p>
+<p><button class="btn del" type="button" data-act="rm" data-a="posts" data-b="${i}">Delete this write-up</button></p></details>`;
+}
+function adminHtml(){
+  const c = cfg();
+  return `<div class="admtop"><span>Admin panel</span><a href="index.html">View the public site</a></div>
+<h1 style="margin-top:36px;font-size:42px">Edit your site</h1><p class="role">Every field is optional. Empty fields are simply hidden on the public site. Press Save and publish when you finish.</p>
+<h2>Connection to GitHub</h2><p class="note">Paste your access token once. Your username and repository are detected from this page's address. It is stored only in this browser.</p>
+<label>Access token<input id="cfg-token" type="password" autocomplete="off" value="${esc(c.token)}"></label>
+<details><summary>Advanced (only if saving fails)</summary>
+<label>GitHub username<input id="cfg-owner" value="${esc(c.owner)}"></label><label>Repository name<input id="cfg-repo" value="${esc(c.repo)}"></label><label>Branch<input id="cfg-branch" value="${esc(c.branch)}"></label></details>
+<h2>Profile</h2>${fld("name","Your name")}${fld("handle","Username (shown top left)")}${fld("role","Professional title")}${fld("location","Location")}
+${fld("platforms","Platforms")}${fld("focus","Focus")}${fld("status","Status")}${fld("bio","About me (leave a blank line between paragraphs)",7)}
+<label>Profile photo<input type="file" accept="image/*" data-file="photo"></label>
+${D.photo ? `<div class="thumbs">${thumb(D.photo, "rmphoto")}</div>` : ""}
+${fld("skills","Skills (separated by commas)")}
+<h2>Certificates</h2>${D.certs.map((c, i) => `<div class="cbox">${fld(`certs.${i}.title`,"Certificate name")}${fld(`certs.${i}.issuer`,"Issued by")}${fld(`certs.${i}.year`,"Date or year")}${fld(`certs.${i}.url`,"Certificate link (optional)")}
+<label>Certificate image<input type="file" accept="image/*" data-file="cimg:${i}"></label>${c.image ? `<div class="thumbs">${thumb(c.image, "rmcimg", i)}</div>` : ""}
+<p><button class="btn del" type="button" data-act="rm" data-a="certs" data-b="${i}">Delete this certificate</button></p></div>`).join("")}
+<p><button class="btn" type="button" data-act="addcert">Add certificate</button></p>
+<h2>Links</h2><p class="note">Paste the full address starting with https://. Links left empty are hidden.</p>
+${D.links.map((l, i) => `<div class="row l">${fld(`links.${i}.label`,"Name")}${fld(`links.${i}.url`,"Address")}<button class="btn del" type="button" data-act="rm" data-a="links" data-b="${i}">Delete</button></div>`).join("")}
+<p><button class="btn" type="button" data-act="addlink">Add link</button></p>
+<h2>Write-ups</h2><p><button class="btn main" type="button" data-act="addpost">New write-up</button></p>
+${D.posts.map(postHtml).join("")}
+<div class="bar"><button class="btn main" id="pub" type="button" data-act="pub">Save and publish</button><span class="note" id="msg"></span></div>`;
+}
+function showAdmin(){ const y = scrollY; app.innerHTML = adminHtml(); scrollTo(0, y); }
+
+/* ---- events (set up once) ---- */
+app.addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.k !== undefined) { set(t.dataset.k, t.value); dirty(); }
+  else if (t.id && t.id.startsWith("cfg-")) saveCfg();
+});
+app.addEventListener("toggle", e => { const d = e.target; if (d.dataset && d.dataset.i !== undefined) d.open ? open.add(+d.dataset.i) : open.delete(+d.dataset.i); }, true);
+app.addEventListener("change", async e => {
+  const t = e.target; if (t.type !== "file" || !t.files.length) return;
+  const [kind, i] = t.dataset.file.split(":");
+  try {
+    if (kind === "photo") D.photo = await shrink(t.files[0], 400, true);
+    else if (kind === "cimg") D.certs[+i].image = await shrink(t.files[0], 1000);
+    else if (kind === "shots") for (const f of t.files) D.posts[+i].shots.push(await shrink(f, 1400));
+    else if (kind === "vids") for (const f of t.files) {
+      if (f.size > MAXVID) throw new Error(`"${f.name}" is larger than 25 MB. Upload it to YouTube and paste the link instead.`);
+      const id = "pending:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      PEND[id] = f; PREV[id] = URL.createObjectURL(f); D.posts[+i].videos.push(id);
+    }
+    showAdmin(); dirty();
+  } catch(err) { say(err.message, false); }
+});
+app.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const {act, a, b: n} = b.dataset;
+  if (act === "pub") return publish();
+  if (act === "addcert") D.certs.push({title:"", issuer:"", year:"", url:"", image:""});
+  else if (act === "addlink") D.links.push({label:"", url:""});
+  else if (act === "addpost") { D.posts.unshift({slug:"", title:"", type:"", severity:"Medium", cvss:"", target:"", date:new Date().toISOString().slice(0,10), summary:"", steps:"", poc:"", impact:"", remediation:"", references:"", shots:[], videos:[], videoLinks:""}); open = new Set([0]); }
+  else if (act === "rm") { if (a === "posts" && !confirm("Delete this write-up?")) return; D[a].splice(+n, 1); open = new Set(); }
+  else if (act === "rmphoto") D.photo = "";
+  else if (act === "rmcimg") D.certs[+a].image = "";
+  else if (act === "rmshot") D.posts[+a].shots.splice(+n, 1);
+  else if (act === "rmvid") D.posts[+a].videos.splice(+n, 1);
+  showAdmin(); dirty();
+});
+
+/* ---- publish: images go to uploads/, content goes to data.json ---- */
+async function publish(){
+  const btn = $("#pub"), c = cfg(), isData = s => typeof s === "string" && s.startsWith("data:");
+  if (!c.token) { say("Paste your access token at the top of the page first.", false); scrollTo(0,0); return; }
+  if (!c.owner || !c.repo) { say("Could not detect your username and repository. Open Advanced at the top and fill them in.", false); scrollTo(0,0); return; }
+  btn.disabled = true; say("Publishing…", true);
+  try {
+    D.posts.forEach(ensure); D.links.forEach(l => l.url = (l.url || "").trim());
+    const H = {...hdr(c), "Content-Type": "application/json"}, refs = [];
+    if (isData(D.photo)) refs.push([D, "photo"]);
+    D.certs.forEach(x => isData(x.image) && refs.push([x, "image"]));
+    D.posts.forEach(p => { p.shots.forEach((s, i) => isData(s) && refs.push([p.shots, i])); p.videos.forEach((v, i) => String(v).startsWith("pending:") && PEND[v] && refs.push([p.videos, i])); });
+    let n = 0;
+    for (const [o, k] of refs) {
+      say(`Uploading file ${++n} of ${refs.length}…`, true);
+      const uri = o[k], vid = String(uri).startsWith("pending:"), f = vid ? PEND[uri] : null;
+      const ext = vid ? (/webm/.test(f.type) ? "webm" : /quicktime/.test(f.type) ? "mov" : "mp4") : "jpg";
+      const path = `uploads/${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}.${ext}`;
+      const content = vid ? await readB64(f) : uri.split(",")[1];
+      const r = await fetch(api(c, path), {method:"PUT", headers:H, body:JSON.stringify({message:"Add file", content, branch:c.branch})});
+      if (!r.ok) throw new Error(ghErr(r.status, vid ? "uploading a video (very large videos can fail, try a shorter clip or a YouTube link)" : "uploading an image"));
+      PREV[path] = vid ? PREV[uri] : uri; o[k] = path;
+    }
+    say("Saving…", true);
+    let sha; const g = await fetch(api(c, "data.json") + "?ref=" + encodeURIComponent(c.branch), {headers:hdr(c), cache:"no-store"});
+    if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error(ghErr(g.status, "reading the site data"));
+    const body = {message:"Update site content", content:b64(JSON.stringify(D, null, 1)), branch:c.branch}; if (sha) body.sha = sha;
+    const w = await fetch(api(c, "data.json"), {method:"PUT", headers:H, body:JSON.stringify(body)});
+    if (!w.ok) throw new Error(ghErr(w.status, "saving the site data"));
+    showAdmin(); say("Saved to GitHub. The public site updates in about a minute.", true);
+  } catch(e) { say("Could not publish: " + (e.message || "unknown error"), false); const b = $("#pub"); if (b) b.disabled = false; return; }
+}
+loadData().then(d => { D = d; showAdmin(); });
+</script>
+</body>
+</html>

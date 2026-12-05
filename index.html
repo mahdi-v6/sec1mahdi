@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Portfolio</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="#about" id="logo">Portfolio</a>
+  <nav aria-label="Main"><a href="#about" data-nav="about">About</a><a href="#blog" data-nav="blog">Blog</a></nav>
+</div></header>
+<main class="wrap" id="app"><p style="margin-top:48px">Loading…</p></main>
+<footer><div class="wrap">© <span id="yr"></span> <span id="fname"></span>. Findings are published after they are fixed and with the program's permission.</div></footer>
+<script src="common.js"></script>
+<script>
+fetch("data.json?t=" + Date.now()).then(r => r.ok ? r.json() : {}).catch(() => ({}))
+  .then(d => { D = normalize(d); addEventListener("hashchange", route); route(); });
+</script>
+</body>
+</html>
